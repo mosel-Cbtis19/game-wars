@@ -3,11 +3,36 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
+function loadEnvFile() {
+  const envPath = path.join(__dirname, '.env');
+  if (!fs.existsSync(envPath)) return;
+  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (key && process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvFile();
+
 const PORT = process.env.PORT || 3000;
 const ROOT_DIR = __dirname;
 const FALLBACK_PUBLIC_DIR = path.join(__dirname, 'public');
 const LINKS_FILE = path.join(__dirname, 'Links de juegos.txt');
 const RATINGS_FILE = path.join(__dirname, 'ratings.json');
+
+const FIREBASE_DB_URL = (process.env.FIREBASE_DB_URL || '')
+  .trim()
+  .replace(/\/ratings\.json\/?$/i, '')
+  .replace(/\/+$/, '');
+const FIREBASE_DB_SECRET = (process.env.FIREBASE_DB_SECRET || '').trim();
 
 const STATIC_FILES = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
@@ -142,6 +167,16 @@ function parseLinksTxt(content) {
   });
 }
 
+let ratingsLoaded = false;
+let loadingPromise = null;
+
+function buildFirebaseUrl(subPath) {
+  const base = `${FIREBASE_DB_URL}/${subPath.replace(/^\/+/, '')}.json`;
+  return FIREBASE_DB_SECRET
+    ? `${base}?auth=${encodeURIComponent(FIREBASE_DB_SECRET)}`
+    : base;
+}
+
 function loadRatingsFile() {
   try {
     if (!fs.existsSync(RATINGS_FILE)) return;
@@ -172,6 +207,92 @@ function saveRatingsFile() {
   writeQueue = writeQueue
     .then(() => fsp.writeFile(RATINGS_FILE, payload, 'utf8'))
     .catch((err) => console.error('Error al guardar ratings.json:', err.message));
+  return writeQueue;
+}
+
+async function ensureRatingsLoaded() {
+  if (!FIREBASE_DB_URL) {
+    if (!ratingsLoaded) {
+      loadRatingsFile();
+      ratingsLoaded = true;
+    }
+    return true;
+  }
+
+  if (ratingsLoaded) return true;
+  if (loadingPromise) return loadingPromise;
+
+  loadingPromise = (async () => {
+    try {
+      const res = await fetch(buildFirebaseUrl('ratings'), {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(
+          `Error al leer Firebase (${res.status}): verifica FIREBASE_DB_URL, reglas o FIREBASE_DB_SECRET. Detalle: ${errText}`
+        );
+        return false;
+      }
+
+      const parsed = await res.json();
+      if (parsed === null || parsed === undefined) {
+        ratingsById = {};
+      } else if (
+        typeof parsed === 'object' &&
+        parsed.ratings &&
+        typeof parsed.ratings === 'object' &&
+        parsed.voteCount === undefined
+      ) {
+        ratingsById = parsed.ratings;
+      } else if (typeof parsed === 'object') {
+        ratingsById = parsed;
+      }
+
+      ratingsLoaded = true;
+      console.log(
+        `Votos sincronizados desde Firebase (${Object.keys(ratingsById).length} juegos con votos).`
+      );
+      return true;
+    } catch (err) {
+      console.error('Error de conexión con Firebase al cargar votos:', err.message);
+      return false;
+    } finally {
+      loadingPromise = null;
+    }
+  })();
+
+  return loadingPromise;
+}
+
+function saveRating(gameId, ratingData) {
+  if (!FIREBASE_DB_URL) {
+    return saveRatingsFile();
+  }
+
+  const payload = JSON.stringify({
+    totalStars: ratingData.totalStars,
+    voteCount: ratingData.voteCount
+  });
+
+  writeQueue = writeQueue
+    .then(async () => {
+      const res = await fetch(buildFirebaseUrl(`ratings/${encodeURIComponent(gameId)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${errText}`);
+      }
+    })
+    .catch((err) => {
+      console.error(`Error al guardar voto de ${gameId} en Firebase:`, err.message);
+    });
+
   return writeQueue;
 }
 
@@ -234,7 +355,7 @@ function readJsonBody(req) {
 }
 
 async function handleApi(req, res, pathname) {
-  await syncGamesFromTxt();
+  await Promise.all([syncGamesFromTxt(), ensureRatingsLoaded()]);
 
   if (req.method === 'GET' && pathname === '/api/games') {
     return sendJson(res, 200, {
@@ -243,6 +364,12 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'POST' && pathname === '/api/rate') {
+    if (FIREBASE_DB_URL && !ratingsLoaded) {
+      return sendJson(res, 503, {
+        error: 'No se pudo conectar con la base de datos de votos. Intenta de nuevo en unos segundos.'
+      });
+    }
+
     let body;
     try {
       body = await readJsonBody(req);
@@ -285,7 +412,7 @@ async function handleApi(req, res, pathname) {
     current.totalStars = Math.min(Math.max(current.totalStars, minPossible), maxPossible);
     ratingsById[gameId] = current;
 
-    await saveRatingsFile();
+    await saveRating(gameId, current);
 
     const updatedList = getFormattedGames();
     const updatedGame = updatedList.find((g) => g.id === gameId);
@@ -332,7 +459,7 @@ async function serveStatic(req, res, pathname) {
   }
 }
 
-loadRatingsFile();
+ensureRatingsLoaded();
 syncGamesFromTxt();
 
 const server = http.createServer(async (req, res) => {
@@ -352,5 +479,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Game Wars corriendo en http://localhost:${PORT}`);
+  console.log(`War Games corriendo en http://localhost:${PORT}`);
+  if (FIREBASE_DB_URL) {
+    console.log(`Almacenamiento de votos: Firebase Realtime Database (${FIREBASE_DB_URL})`);
+  } else {
+    console.log(
+      'Almacenamiento de votos: archivo local (ratings.json). Define FIREBASE_DB_URL para persistencia en la nube.'
+    );
+  }
 });
