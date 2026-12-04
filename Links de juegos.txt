@@ -1,17 +1,5 @@
 Links de juegos
 
-2048
-https://mi-primer-juego-z1vv.onrender.com/
-Juárez Estrada José Juan
-
-2048
-https://juego-taller.onrender.com/
-Leon Rivera Bryan Isaac
-
-2048
-https://cam-hotn.onrender.com/
-Reynoso Llerenas Yhair Alejandro
-
 Isla Bolillo
 https://pedrojuego.onrender.com/
 Mejía López Pedro Alexander
@@ -39,3 +27,23 @@ Larios Ortiz Francisco Josué
 InkBreakout
 https://progra-tvs.onrender.com/
 Jiménez Collaz Diego Kaled
+
+Half Life
+https://half-life-l7u8.onrender.com/
+Neri Guzmán Jesús Geovanne
+
+Serpientes y Escaleras 3D
+https://serpientes-3d.onrender.com/
+Alvarado Torices Fernanda
+
+2048
+https://mi-primer-juego-z1vv.onrender.com/
+Juárez Estrada José Juan
+
+2048
+https://juego-taller.onrender.com/
+Leon Rivera Bryan Isaac
+
+2048
+https://cam-hotn.onrender.com/
+Reynoso Llerenas Yhair Alejandro
