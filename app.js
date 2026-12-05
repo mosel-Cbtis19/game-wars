@@ -23,7 +23,7 @@ const STAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2
 let gamesData = [];
 let activeCategory = 'all';
 let searchQuery = '';
-let sortBy = 'default';
+let sortBy = 'rating';
 let toastTimeout = null;
 
 function getUserVotes() {
@@ -367,7 +367,9 @@ async function init() {
     renderGames();
   });
 
-  document.getElementById('sortSelect').addEventListener('change', (e) => {
+  const sortSelect = document.getElementById('sortSelect');
+  sortSelect.value = sortBy;
+  sortSelect.addEventListener('change', (e) => {
     sortBy = e.target.value;
     renderGames();
   });
